@@ -1,0 +1,327 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fire Monitor</title>
+
+<style>
+body {
+    background: #111827;
+    color: white;
+    font-family: Arial, sans-serif;
+    max-width: 700px;
+    margin: auto;
+    padding: 20px;
+}
+canvas {
+    width: 100%;
+    border-radius: 12px;
+    background: black;
+}
+button {
+    background: #2563eb;
+    color: white;
+    border: none;
+    padding: 14px;
+    border-radius: 8px;
+    margin: 5px 0;
+    cursor: pointer;
+}
+input[type="range"] {
+    width: 100%;
+}
+.panel {
+    background: #1f2937;
+    padding: 15px;
+    border-radius: 12px;
+    margin-top: 15px;
+}
+#status {
+    font-size: 20px;
+    font-weight: bold;
+}
+small {
+    color: #9ca3af;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🔥 Fire Monitor</h1>
+<p>Real-time flame detection</p>
+
+<video id="video" autoplay muted playsinline hidden></video>
+<canvas id="canvas" width="320" height="240"></canvas>
+
+<button onclick="startCamera()">Start camera</button>
+<button onclick="stopCamera()">Stop camera</button>
+<button onclick="testAlarm()">Test alarm</button>
+
+<div class="panel">
+    <div id="status">Camera inactive</div>
+    <p>Flame area: <span id="area">—</span></p>
+    <p>Outside limits: <span id="outside">—</span></p>
+</div>
+
+<div class="panel">
+    <h3>Detection boundaries</h3>
+
+    <label>Upper limit</label>
+    <input type="range" id="top" min="0" max="95" value="30">
+
+    <label>Left limit</label>
+    <input type="range" id="left" min="0" max="49" value="15">
+
+    <label>Right limit</label>
+    <input type="range" id="right" min="51" max="100" value="85">
+
+    <label>Alarm threshold (%)</label>
+    <input type="range" id="threshold" min="0.1" max="5"
+           step="0.1" value="0.5">
+
+    <label>
+        <input type="checkbox" id="mask" checked>
+        Show flame segmentation
+    </label>
+</div>
+
+<p><small>
+Experimental monitoring system. Not a certified fire alarm.
+Do not leave a burning fireplace unattended.
+</small></p>
+
+<script>
+
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d", {
+    willReadFrequently: true
+});
+
+let stream = null;
+let timer = null;
+let audio = null;
+let lastAlarm = 0;
+let lastFrame = -1;
+let lastUpdate = 0;
+let generation = 0;
+
+function setStatus(text, color) {
+    const status = document.getElementById("status");
+    status.innerText = text;
+    status.style.color = color;
+}
+
+async function startCamera() {
+
+    stopCamera();
+    const session = generation;
+
+    try {
+        audio = audio || new (window.AudioContext ||
+                             window.webkitAudioContext)();
+        await audio.resume();
+
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                facingMode: {ideal: "environment"},
+                width: {ideal: 640},
+                height: {ideal: 480}
+            },
+            audio: false
+        });
+
+        if (session !== generation) {
+            stream.getTracks().forEach(t => t.stop());
+            stream = null;
+            return;
+        }
+
+        video.srcObject = stream;
+        await video.play();
+
+        if (session !== generation) return;
+
+        lastFrame = -1;
+        lastUpdate = Date.now();
+
+        stream.getVideoTracks()[0].onended = () => {
+            stopCamera();
+            setStatus("CAMERA DISCONNECTED", "#f87171");
+        };
+
+        timer = setInterval(processFrame, 100);
+
+    } catch (error) {
+        stopCamera();
+        setStatus("Camera error: " + error.message, "#f87171");
+    }
+}
+
+function stopCamera() {
+
+    generation++;
+    clearInterval(timer);
+    timer = null;
+
+    if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+    }
+
+    video.pause();
+    video.srcObject = null;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    document.getElementById("area").innerText = "—";
+    document.getElementById("outside").innerText = "—";
+
+    setStatus("Camera inactive", "#9ca3af");
+}
+
+function alarm() {
+
+    if (!audio || audio.state !== "running") return;
+
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+
+    oscillator.frequency.value = 880;
+    gain.gain.value = 0.15;
+
+    oscillator.connect(gain);
+    gain.connect(audio.destination);
+
+    oscillator.start();
+    oscillator.stop(audio.currentTime + 0.4);
+}
+
+async function testAlarm() {
+    audio = audio || new (window.AudioContext ||
+                         window.webkitAudioContext)();
+    await audio.resume();
+    alarm();
+}
+
+function processFrame() {
+
+    if (document.hidden || video.readyState < 2 ||
+        video.currentTime === lastFrame) {
+
+        if (Date.now() - lastUpdate > 1500) {
+            setStatus("VIDEO INTERRUPTED", "#f87171");
+            if (Date.now() - lastAlarm > 1500) {
+                alarm();
+                lastAlarm = Date.now();
+            }
+        }
+        return;
+    }
+
+    lastFrame = video.currentTime;
+    lastUpdate = Date.now();
+
+    canvas.width = 320;
+    canvas.height = Math.round(
+        320 * video.videoHeight / video.videoWidth
+    );
+
+    const w = canvas.width;
+    const h = canvas.height;
+
+    ctx.drawImage(video, 0, 0, w, h);
+
+    const image = ctx.getImageData(0, 0, w, h);
+    const pixels = image.data;
+
+    const top = h * document.getElementById("top").value / 100;
+    const left = w * document.getElementById("left").value / 100;
+    const right = w * document.getElementById("right").value / 100;
+
+    const threshold =
+        Number(document.getElementById("threshold").value);
+
+    const showMask = document.getElementById("mask").checked;
+
+    let flamePixels = 0;
+    let outsidePixels = 0;
+
+    for (let i = 0; i < pixels.length; i += 4) {
+
+        const r = pixels[i];
+        const g = pixels[i + 1];
+        const b = pixels[i + 2];
+
+        // RGB flame segmentation
+        const isFlame =
+            r > 150 &&
+            g > 65 &&
+            r >= g &&
+            g > b + 12 &&
+            r > b + 35;
+
+        if (isFlame) {
+
+            flamePixels++;
+
+            const x = (i / 4) % w;
+            const y = Math.floor((i / 4) / w);
+
+            const outside =
+                y < top || x < left || x >= right;
+
+            if (outside) outsidePixels++;
+
+            if (showMask) {
+                pixels[i] = outside ? 255 : 40;
+                pixels[i + 1] = outside ? 30 : 255;
+                pixels[i + 2] = 40;
+            }
+        }
+    }
+
+    ctx.putImageData(image, 0, 0);
+
+    // Draw monitoring boundaries
+    ctx.strokeStyle = "#22c55e";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(left, top, right - left, h - top);
+
+    const area = 100 * flamePixels / (w * h);
+    const outsideArea = 100 * outsidePixels / (w * h);
+
+    document.getElementById("area").innerText =
+        area.toFixed(2) + "%";
+
+    document.getElementById("outside").innerText =
+        outsideArea.toFixed(2) + "%";
+
+    if (outsideArea >= threshold) {
+
+        setStatus("⚠ ALERT: LIMIT EXCEEDED", "#f87171");
+
+        if (Date.now() - lastAlarm > 1500) {
+            alarm();
+            lastAlarm = Date.now();
+        }
+
+    } else {
+        setStatus("No visual limit exceeded", "#4ade80");
+    }
+}
+
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden && stream) {
+        setStatus("MONITORING INTERRUPTED", "#f87171");
+    }
+});
+
+window.addEventListener("pagehide", stopCamera);
+
+</script>
+</body>
+</html>
