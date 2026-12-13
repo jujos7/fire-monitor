@@ -1,327 +1,131 @@
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fire Monitor</title>
-
-<style>
-body {
-    background: #111827;
-    color: white;
-    font-family: Arial, sans-serif;
-    max-width: 700px;
-    margin: auto;
-    padding: 20px;
-}
-canvas {
-    width: 100%;
-    border-radius: 12px;
-    background: black;
-}
-button {
-    background: #2563eb;
-    color: white;
-    border: none;
-    padding: 14px;
-    border-radius: 8px;
-    margin: 5px 0;
-    cursor: pointer;
-}
-input[type="range"] {
-    width: 100%;
-}
-.panel {
-    background: #1f2937;
-    padding: 15px;
-    border-radius: 12px;
-    margin-top: 15px;
-}
-#status {
-    font-size: 20px;
-    font-weight: bold;
-}
-small {
-    color: #9ca3af;
-}
-</style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f2eb">
+    <title>Fire Monitor</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./src/app.mjs"></script>
 </head>
-
 <body>
-
-<h1>🔥 Fire Monitor</h1>
-<p>Real-time flame detection</p>
-
-<video id="video" autoplay muted playsinline hidden></video>
-<canvas id="canvas" width="320" height="240"></canvas>
-
-<button onclick="startCamera()">Start camera</button>
-<button onclick="stopCamera()">Stop camera</button>
-<button onclick="testAlarm()">Test alarm</button>
-
-<div class="panel">
-    <div id="status">Camera inactive</div>
-    <p>Flame area: <span id="area">—</span></p>
-    <p>Outside limits: <span id="outside">—</span></p>
-</div>
-
-<div class="panel">
-    <h3>Detection boundaries</h3>
-
-    <label>Upper limit</label>
-    <input type="range" id="top" min="0" max="95" value="30">
-
-    <label>Left limit</label>
-    <input type="range" id="left" min="0" max="49" value="15">
-
-    <label>Right limit</label>
-    <input type="range" id="right" min="51" max="100" value="85">
-
-    <label>Alarm threshold (%)</label>
-    <input type="range" id="threshold" min="0.1" max="5"
-           step="0.1" value="0.5">
-
-    <label>
-        <input type="checkbox" id="mask" checked>
-        Show flame segmentation
-    </label>
-</div>
-
-<p><small>
-Experimental monitoring system. Not a certified fire alarm.
-Do not leave a burning fireplace unattended.
-</small></p>
-
-<script>
-
-const video = document.getElementById("video");
-const canvas = document.getElementById("canvas");
-const ctx = canvas.getContext("2d", {
-    willReadFrequently: true
-});
-
-let stream = null;
-let timer = null;
-let audio = null;
-let lastAlarm = 0;
-let lastFrame = -1;
-let lastUpdate = 0;
-let generation = 0;
-
-function setStatus(text, color) {
-    const status = document.getElementById("status");
-    status.innerText = text;
-    status.style.color = color;
-}
-
-async function startCamera() {
-
-    stopCamera();
-    const session = generation;
-
-    try {
-        audio = audio || new (window.AudioContext ||
-                             window.webkitAudioContext)();
-        await audio.resume();
-
-        stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-                facingMode: {ideal: "environment"},
-                width: {ideal: 640},
-                height: {ideal: 480}
-            },
-            audio: false
-        });
-
-        if (session !== generation) {
-            stream.getTracks().forEach(t => t.stop());
-            stream = null;
-            return;
-        }
-
-        video.srcObject = stream;
-        await video.play();
-
-        if (session !== generation) return;
-
-        lastFrame = -1;
-        lastUpdate = Date.now();
-
-        stream.getVideoTracks()[0].onended = () => {
-            stopCamera();
-            setStatus("CAMERA DISCONNECTED", "#f87171");
-        };
-
-        timer = setInterval(processFrame, 100);
-
-    } catch (error) {
-        stopCamera();
-        setStatus("Camera error: " + error.message, "#f87171");
-    }
-}
-
-function stopCamera() {
-
-    generation++;
-    clearInterval(timer);
-    timer = null;
-
-    if (stream) {
-        stream.getTracks().forEach(track => track.stop());
-        stream = null;
-    }
-
-    video.pause();
-    video.srcObject = null;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    document.getElementById("area").innerText = "—";
-    document.getElementById("outside").innerText = "—";
-
-    setStatus("Camera inactive", "#9ca3af");
-}
-
-function alarm() {
-
-    if (!audio || audio.state !== "running") return;
-
-    const oscillator = audio.createOscillator();
-    const gain = audio.createGain();
-
-    oscillator.frequency.value = 880;
-    gain.gain.value = 0.15;
-
-    oscillator.connect(gain);
-    gain.connect(audio.destination);
-
-    oscillator.start();
-    oscillator.stop(audio.currentTime + 0.4);
-}
-
-async function testAlarm() {
-    audio = audio || new (window.AudioContext ||
-                         window.webkitAudioContext)();
-    await audio.resume();
-    alarm();
-}
-
-function processFrame() {
-
-    if (document.hidden || video.readyState < 2 ||
-        video.currentTime === lastFrame) {
-
-        if (Date.now() - lastUpdate > 1500) {
-            setStatus("VIDEO INTERRUPTED", "#f87171");
-            if (Date.now() - lastAlarm > 1500) {
-                alarm();
-                lastAlarm = Date.now();
-            }
-        }
-        return;
-    }
-
-    lastFrame = video.currentTime;
-    lastUpdate = Date.now();
-
-    canvas.width = 320;
-    canvas.height = Math.round(
-        320 * video.videoHeight / video.videoWidth
-    );
-
-    const w = canvas.width;
-    const h = canvas.height;
-
-    ctx.drawImage(video, 0, 0, w, h);
-
-    const image = ctx.getImageData(0, 0, w, h);
-    const pixels = image.data;
-
-    const top = h * document.getElementById("top").value / 100;
-    const left = w * document.getElementById("left").value / 100;
-    const right = w * document.getElementById("right").value / 100;
-
-    const threshold =
-        Number(document.getElementById("threshold").value);
-
-    const showMask = document.getElementById("mask").checked;
-
-    let flamePixels = 0;
-    let outsidePixels = 0;
-
-    for (let i = 0; i < pixels.length; i += 4) {
-
-        const r = pixels[i];
-        const g = pixels[i + 1];
-        const b = pixels[i + 2];
-
-        // RGB flame segmentation
-        const isFlame =
-            r > 150 &&
-            g > 65 &&
-            r >= g &&
-            g > b + 12 &&
-            r > b + 35;
-
-        if (isFlame) {
-
-            flamePixels++;
-
-            const x = (i / 4) % w;
-            const y = Math.floor((i / 4) / w);
-
-            const outside =
-                y < top || x < left || x >= right;
-
-            if (outside) outsidePixels++;
-
-            if (showMask) {
-                pixels[i] = outside ? 255 : 40;
-                pixels[i + 1] = outside ? 30 : 255;
-                pixels[i + 2] = 40;
-            }
-        }
-    }
-
-    ctx.putImageData(image, 0, 0);
-
-    // Draw monitoring boundaries
-    ctx.strokeStyle = "#22c55e";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(left, top, right - left, h - top);
-
-    const area = 100 * flamePixels / (w * h);
-    const outsideArea = 100 * outsidePixels / (w * h);
-
-    document.getElementById("area").innerText =
-        area.toFixed(2) + "%";
-
-    document.getElementById("outside").innerText =
-        outsideArea.toFixed(2) + "%";
-
-    if (outsideArea >= threshold) {
-
-        setStatus("⚠ ALERT: LIMIT EXCEEDED", "#f87171");
-
-        if (Date.now() - lastAlarm > 1500) {
-            alarm();
-            lastAlarm = Date.now();
-        }
-
-    } else {
-        setStatus("No visual limit exceeded", "#4ade80");
-    }
-}
-
-document.addEventListener("visibilitychange", () => {
-    if (document.hidden && stream) {
-        setStatus("MONITORING INTERRUPTED", "#f87171");
-    }
-});
-
-window.addEventListener("pagehide", stopCamera);
-
-</script>
+<header class="masthead">
+    <span class="brand-mark" aria-hidden="true">◈</span>
+    <h1>Fire Monitor</h1>
+    <span class="privacy">On-device processing</span>
+</header>
+<main>
+    <div class="workspace">
+        <section class="panel source-panel" aria-labelledby="preview-title">
+            <header class="panel-head">
+                <h2 id="preview-title">Flame preview</h2>
+                <span id="algorithm" class="pill">RGB segmentation</span>
+            </header>
+            <div class="viewport" id="viewport">
+                <div id="empty" class="empty">
+                    <strong>No input selected</strong>
+                    <span>Start the camera or open a local file.</span>
+                </div>
+                <video id="video" muted playsinline preload="auto" hidden></video>
+                <img id="image" alt="Selected test image" hidden>
+                <canvas id="overlay" aria-hidden="true" hidden></canvas>
+                <div id="region" aria-label="Monitoring region" hidden>
+                    <span data-edge="left" class="handle"></span>
+                    <span data-edge="right" class="handle"></span>
+                    <span data-edge="top" class="handle"></span>
+                    <span data-edge="bottom" class="handle"></span>
+                </div>
+            </div>
+            <div class="source-bar">
+                <button id="start" class="primary" type="button">Start camera</button>
+                <button id="stop" type="button" disabled>Stop camera</button>
+                <label class="file-button">Open image or video<input id="file" type="file" accept="image/*,video/*"></label>
+            </div>
+            <div id="playback" class="source-bar playback" hidden>
+                <button id="play" type="button">Play video</button>
+                <button id="replay" type="button">Replay</button>
+                <label class="seek">Seek video <input id="seek" type="range" min="0" max="0" step="0.05" value="0"></label>
+                <output id="time">0:00 / 0:00</output>
+            </div>
+            <div id="state" class="state" data-tone="idle">
+                <strong id="status" role="status">Monitoring off</strong>
+                <span id="detail">Select a source to begin.</span>
+            </div>
+            <dl class="health">
+                <div><dt>Source</dt><dd id="camera-status">Camera off</dd></div>
+                <div><dt>YOLO model</dt><dd id="model-status">Not loaded</dd></div>
+                <div><dt>Alarm audio</dt><dd id="audio-status">Not enabled</dd></div>
+            </dl>
+        </section>
+
+        <aside class="panel controls" aria-labelledby="settings-title">
+            <header class="panel-head"><h2 id="settings-title">Settings</h2></header>
+            <div class="settings-body">
+                <label>Detection mode
+                    <select id="mode">
+                        <option value="rgb">RGB segmentation</option>
+                        <option value="yolo">YOLO neural segmentation</option>
+                        <option value="compare">Compare RGB + YOLO</option>
+                    </select>
+                </label>
+                <button id="retry" type="button" hidden>Retry YOLO model</button>
+                <label>Camera
+                    <select id="camera"><option value="">Rear camera (preferred)</option></select>
+                </label>
+                <fieldset>
+                    <legend>Monitoring region</legend>
+                    <div class="slider-grid">
+                        <label class="slider"><span>Upper <output id="top-value">30%</output></span><input id="top" type="range" min="0" max="95" value="30"></label>
+                        <label class="slider"><span>Lower <output id="bottom-value">100%</output></span><input id="bottom" type="range" min="5" max="100" value="100"></label>
+                        <label class="slider"><span>Left <output id="left-value">15%</output></span><input id="left" type="range" min="0" max="95" value="15"></label>
+                        <label class="slider"><span>Right <output id="right-value">85%</output></span><input id="right" type="range" min="5" max="100" value="85"></label>
+                    </div>
+                    <label class="toggle"><input id="show-mask" type="checkbox" checked> Show segmentation</label>
+                    <label id="comparison-control" hidden>Preview overlay
+                        <select id="comparison-mask"><option value="yolo">YOLO</option><option value="rgb">RGB</option></select>
+                    </label>
+                </fieldset>
+                <fieldset>
+                    <legend>Alarm</legend>
+                    <label class="slider"><span>Outside area threshold <output id="threshold-value">0.5%</output></span><input id="threshold" type="range" min="0.1" max="30" step="0.1" value="0.5"></label>
+                    <label class="slider"><span>Persistence <output id="persistence-value">1.0 s</output></span><input id="persistence" type="range" min="0" max="10" step="0.1" value="1"></label>
+                    <button id="test-alarm" type="button">Test alarm</button>
+                </fieldset>
+                <fieldset>
+                    <legend>Processing</legend>
+                    <label class="slider"><span>YOLO confidence <output id="confidence-value">35%</output></span><input id="confidence" type="range" min="5" max="95" value="35"></label>
+                    <label class="slider"><span>Target frequency <output id="frequency-value">5 Hz</output></span><input id="frequency" type="range" min="1" max="12" value="5"></label>
+                </fieldset>
+            </div>
+        </aside>
+        <section class="panel readings" aria-labelledby="metrics-title">
+            <header class="panel-head"><h2 id="metrics-title">Frame measurements</h2></header>
+            <dl class="metrics">
+                <div><dt>Flame area</dt><dd id="total">—</dd></div>
+                <div><dt>Outside region</dt><dd id="outside">—</dd></div>
+                <div><dt>Highest flame point</dt><dd id="height">—</dd></div>
+                <div><dt>YOLO confidence</dt><dd id="score">—</dd></div>
+                <div><dt>Inference time</dt><dd id="latency">—</dd></div>
+                <div><dt>Processing rate</dt><dd id="rate">—</dd></div>
+            </dl>
+            <p id="comparison" class="comparison" hidden></p>
+        </section>
+        <section class="panel trends" aria-labelledby="trend-title">
+            <header class="panel-head">
+                <h2 id="trend-title">Detected area over time</h2>
+                <span class="chart-window">Last 30 seconds · % of frame</span>
+            </header>
+            <canvas id="chart" width="600" height="180" role="img" aria-label="Time series of detected flame areas and alarm threshold. Current values are listed in frame measurements."></canvas>
+            <ul class="chart-key" aria-label="Chart legend">
+                <li class="total-key">Total area</li><li class="outside-key">Outside area</li>
+                <li class="threshold-key">Alarm threshold</li><li id="compare-key" class="compare-key" hidden>RGB outside</li>
+            </ul>
+        </section>
+    </div>
+    <footer>
+        <p><strong>Experimental, foreground only.</strong> Missed detections are possible. Keep the fireplace supervised and use working smoke and carbon monoxide alarms. Monitoring and sound may stop when this tab is hidden, the screen is locked, or Safari is suspended.</p>
+        <a href="https://github.com/jujos7/fire-monitor">Source code and model attribution</a>
+    </footer>
+</main>
 </body>
 </html>
